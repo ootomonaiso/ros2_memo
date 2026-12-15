@@ -240,3 +240,252 @@ planner_server:
 - [navigation2 Issue #2520 — smac_planner tuning](https://github.com/ros-navigation/navigation2/issues/2520)
 - [ROS Navigation Tuning Guide (Zheng, 2016) arXiv:1706.09068](https://arxiv.org/pdf/1706.09068)
 - [nav2_navfn_planner navfn.cpp](https://github.com/ros-planning/navigation2/blob/main/nav2_navfn_planner/src/navfn.cpp)
+
+---
+
+# 付録A 設定の前提知識 — これを押さえてから触る
+
+パラメータをいじる前に、ここで出てくる言葉と単位の意味を分かっていないと「どの値を何に合わせるか」が判断できない。先にこれ。
+
+## A-1 フレームと TF
+
+Nav2 は全部「どのフレーム基準の座標か」で動く(02章)。設定に出てくる4つのフレーム:
+
+| フレーム | 意味 | 典型名 |
+|---|---|---|
+| `map` | 地図の原点。動かない世界基準 | `map` |
+| `odom` | 走り始めた地点基準。連続だが徐々にズレる | `odom` |
+| `base_link` | ロボット本体の中心 | `base_link` |
+| `base_footprint` | 本体を地面に投影した点(高さ0) | `base_footprint` |
+
+- 設定ファイルの `global_frame` / `robot_base_frame` / `odom_frame_id` などは、**自分の TF に実在する名前**に揃える。実在しない名前を書くと無言で動かない。
+- 確認コマンド: `ros2 run tf2_tools view_frames`(PDF が出る) / `ros2 run tf2_ros tf2_echo map base_link`。
+- TB3 の既定は `base_link` と `base_footprint` が混在している。自機にどちらがあるかで統一する。
+
+## A-2 トピック名
+
+実機のノードが出している名前に合わせる。ズレていると costmap に何も入らない/自己位置が更新されない。
+
+| 設定項目 | 既定 | 中身 |
+|---|---|---|
+| `scan_topic` / `topic`(obstacle源) | `/scan` | LiDAR の `sensor_msgs/LaserScan` |
+| `odom_topic` | `/odom` | `nav_msgs/Odometry`(車輪オドメトリ) |
+| (出力) | `/cmd_vel` | コントローラが出す `geometry_msgs/Twist` |
+
+確認: `ros2 topic list` / `ros2 topic echo /scan --once`。
+
+## A-3 単位系（混同事故が一番多い）
+
+| 量 | 単位 | 備考 |
+|---|---|---|
+| 距離・半径・幅 | m(メートル) | cm ではない。18cm は `0.18` |
+| 角度・向き | rad(ラジアン) | `0.25rad ≒ 14°`、`1rad ≒ 57°`、`π ≒ 3.14`、`2π ≒ 6.28` |
+| 並進速度 | m/s | |
+| 角速度 | rad/s | |
+| 並進加速度 | m/s² | 減速は負で書く(`-2.5`) |
+| 周期・頻度 | Hz(1秒あたり回数) | `20.0` = 毎秒20回 |
+| 時間 | s(秒) | ただし BT 系は ms(ミリ秒)。桁を間違えやすい |
+
+## A-4 robot_radius と footprint / inscribed・circumscribed
+
+ロボットの形の与え方は2通り。**local と global で必ず同じ**にする。
+
+- **円形**: `robot_radius: 0.20` だけ書く。差動二輪の掃除ロボは普通これ。
+- **多角形**: `robot_radius` を消して `footprint: "[[x1,y1],[x2,y2],...]"` を base_link 原点からの頂点で書く。四角い機体向け。
+
+関連する内部概念(09章の253と直結):
+
+- **inscribed radius(内接半径)**: footprint に内側から接する円の半径。ここに障害物が入ると**必ず衝突** → コスト253。円形なら `robot_radius` そのもの。
+- **circumscribed radius(外接半径)**: footprint を外から囲む円。ここより内は「向き次第で当たるかも」。
+- `inflation_radius` はこの inscribed/circumscribed より**外側**まで坂を伸ばして余裕を作る役。だから `inflation_radius > robot_radius` が基本。
+
+## A-5 costmap の二段ネスト構造（書き間違い多発ポイント）
+
+costmap だけ YAML が2段深い。名前空間 `local_costmap` の中にノード `local_costmap` があるため。
+
+```yaml
+local_costmap:
+  local_costmap:        # ← この2段目を忘れると読み込まれない
+    ros__parameters:
+      ...
+```
+
+`global_costmap` も同じ。他のノード(amcl, controller_server 等)は1段。
+
+## A-6 プラグイン名の対応（名前は自分で決める）
+
+`〇〇_plugins:` に書いた**任意の名前**と、同名のブロックが対応する。名前が食い違うと読み込めない。
+
+```yaml
+controller_plugins: ["FollowPath"]   # この名前が
+FollowPath:                          # ここと一致している必要がある
+  plugin: "dwb_core::DWBLocalPlanner"  # 実体のクラスはこれ
+```
+
+同様に `planner_plugins`↔`GridBased`、`goal_checker_plugins`↔`general_goal_checker`、`controller_plugins` の `progress_checker_plugin` など。
+
+## A-7 速度・加速度は3か所で揃える
+
+同じ上限を複数ノードが持っている。**片方だけ変えると小さい方で頭打ち**になる罠。
+
+| 量 | DWB(`FollowPath`) | velocity_smoother | behavior_server |
+|---|---|---|---|
+| 前進最高速 | `max_vel_x` / `max_speed_xy` | `max_velocity[0]` | — |
+| 最大角速度 | `max_vel_theta` | `max_velocity[2]` | `max_rotational_vel` |
+| 並進加速度 | `acc_lim_x` / `decel_lim_x` | `max_accel[0]` / `max_decel[0]` | — |
+| 角加速度 | `acc_lim_theta` | `max_accel[2]` | `rotational_acc_lim` |
+
+velocity_smoother の配列は `[x, y, theta]` の順。
+
+## A-8 実機で先に測っておく物理値
+
+設定の「正解」はカタログでなく実測。最低これだけ測る:
+
+- 本体半径(または footprint 頂点) → `robot_radius`
+- 出せる最高前進速度・最大角速度 → `max_vel_x` / `max_vel_theta`
+- 実際の加減速の限界 → `acc_lim_*` / `decel_lim_*`
+- 車輪間距離・タイヤ半径 → オドメトリ側(`wheel_separation` / `wheel_radius`)。07章の校正の土台
+- LiDAR の有効レンジ・取り付け位置と向き → `obstacle_max_range` / `base_link→laser` TF
+
+## A-9 use_sim_time
+
+**実機 = False、Gazebo等シミュレーション = True**。全ノードで揃える。1つだけ違うと時刻がズレて TF がカクつき、costmap がおかしく見える(10章 PHASE 0)。launch から一括で渡せる場合が多い。
+
+---
+
+# 付録B global_costmap と local_costmap のレイヤー役割
+
+同じ名前のレイヤーでも、global と local では**使われ方が違う**。ここを混同すると「どっちに何を入れるか」で間違える。
+
+| レイヤー | global_costmap での役割 | local_costmap での役割 |
+|---|---|---|
+| `static_layer` | **主役**。map_server の保存地図(壁)を読み込む。経路計画の土台 | 標準では**使わない**(local は odom 基準。地図を貼ると AMCL 補正でズレる)。入れるなら明示追加 |
+| `obstacle_layer` | 地図に無い障害物を LiDAR で追記。地図更新の補助 | **主役**。リアルタイム回避の中心。人や動いた物をここで検知 |
+| `voxel_layer` | 3Dセンサ(深度カメラ)向け。2D LiDAR だけなら obstacle_layer で代替可 | 同左。2D LiDAR だけなら obstacle_layer で十分軽い |
+| `inflation_layer` | 壁からの**離れ具合**を決める。経路が壁をかすめるか中央を通るかに効く(09章) | 実走行時の**回避マージン**。DWB が青に突っ込むかに効く |
+
+役割の違いから来る実務ポイント:
+
+- **static は基本 global だけ**。local に地図壁を足したい特別な理由(地図外から入る等)がなければ、local は obstacle + inflation の2枚で十分。
+- **inflation は両方に要る**が、狙いが違う。global 側は「線を壁から離す」、local 側は「実機を壁から離す」。両方 robot_radius と整合させる。
+- `plugins:` の並び順＝重ねる順。**inflation_layer は必ず最後**(他の層が置いた障害物の上に坂を盛るため)。
+- `observation_sources`(例 `scan`)で書いた名前と、その下のブロック名(`scan:`)を一致させる。複数センサはスペース区切り("scan camera")。
+
+obstacle/voxel レイヤーの主要サブ項目:
+
+| 項目 | 単位 | 意味 |
+|---|---|---|
+| `marking` | — | 当たった点を障害物として書き込む |
+| `clearing` | — | レイトレースで「空いている」所を消す |
+| `obstacle_max_range` | m | この距離までの点を障害物登録 |
+| `raytrace_max_range` | m | この距離まで空きとして消す。obstacle より少し大きくが定石 |
+| `max_obstacle_height` | m | これより高い点は無視 |
+
+---
+
+# 付録C 主要パラメータ・リファレンス（ノード別）
+
+実機調整で触る頻度の高い項目。単位と「どう動かすか」をセットで。既定値は TurtleBot3 想定の出発点。
+
+## C-1 amcl（自己位置・07章）
+
+| 項目 | 単位 | 意味 / 調整 |
+|---|---|---|
+| `robot_model_type` | — | 差動二輪は `nav2_amcl::DifferentialMotionModel` 固定 |
+| `alpha1` | — | 回転→回転の誤差。旋回で滑る/ズレるなら上げる |
+| `alpha2`〜`alpha4` | — | 並進⇄回転の誤差。オドメトリが雑なら上げる。上げすぎは推定がブレる |
+| `min_particles`/`max_particles` | 個 | 粒の数。重いなら減らす、見失うなら増やす |
+| `update_min_d` | m | この距離動いたら更新。小さいほどこまめ(負荷↑) |
+| `update_min_a` | rad | この角度回ったら更新 |
+| `laser_max_range` | m | 使うレーザー最大距離。`-1.0` でセンサ値 |
+| `transform_tolerance` | s | TF の許容遅れ |
+
+## C-2 controller_server（共通・06章）
+
+| 項目 | 単位 | 意味 / 調整 |
+|---|---|---|
+| `controller_frequency` | Hz | 制御周期。ラズパイで重いなら 20→10 |
+| `min_x_velocity_threshold` | m/s | これ未満の実速度は0とみなす |
+| `failure_tolerance` | s | 失敗し続けても許す時間。`0`で即失敗、`-1`で無限 |
+| `progress_checker.required_movement_radius` | m | この距離動けば「進捗あり」 |
+| `progress_checker.movement_time_allowance` | s | この時間内に上を動けなければ失敗→リカバリ |
+| `general_goal_checker.xy_goal_tolerance` | m | ゴール位置の許容誤差 |
+| `general_goal_checker.yaw_goal_tolerance` | rad | ゴール向きの許容誤差(0.25≒14°) |
+| `general_goal_checker.stateful` | — | True=一度位置が入れば以降は向きだけ判定 |
+
+## C-3 FollowPath = DWB（ローカルプランナー・06章）
+
+| 項目 | 単位 | 意味 / 調整 |
+|---|---|---|
+| `max_vel_x` / `min_vel_x` | m/s | 前進最高速 / 後退(負で後退可) |
+| `max_vel_theta` | rad/s | 最大角速度 |
+| `max_speed_xy` | m/s | 合成速度上限。普通 max_vel_x と同じ |
+| `acc_lim_x` / `decel_lim_x` | m/s² | 並進加減速(減速は負) |
+| `acc_lim_theta` / `decel_lim_theta` | rad/s² | 角加減速 |
+| `vx_samples` / `vtheta_samples` | 個 | 速度候補数。増やすと滑らか・負荷↑ |
+| `sim_time` | s | 何秒先までシミュレーション。長い=大回り/狭所苦手、短い=小回り |
+| `BaseObstacle.scale` | — | 障害物(青)回避の重み。小さいと青に突っ込む |
+| `PathDist.scale`/`PathAlign.scale` | — | 経路への吸着 |
+| `GoalDist.scale`/`GoalAlign.scale` | — | ゴールへの引力 |
+| `RotateToGoal.scale` | — | ゴール付近で向きを合わせる |
+| `xy_goal_tolerance` | m | DWB内部の許容。goal_checker と揃える |
+
+## C-4 costmap 共通（local / global・03/05章）
+
+| 項目 | 単位 | 意味 / 調整 |
+|---|---|---|
+| `global_frame` | — | local=`odom` / global=`map` |
+| `robot_base_frame` | — | 本体フレーム(例 `base_link`) |
+| `update_frequency` | Hz | 更新頻度。local は高め(5)、global は低め(1)でOK |
+| `resolution` | m | 1セルの大きさ。地図と合わせる(0.05が無難) |
+| `robot_radius` | m | ロボ半径。**local/global 同値**。実測+余裕 |
+| `rolling_window`(local) | — | True=ロボ中心で窓を動かす |
+| `width`/`height`(local) | m | 窓の大きさ。速い機体は広げる |
+| `track_unknown_space`(global) | — | 未知領域を「未知」として扱う |
+
+## C-5 inflation_layer（04/09章）
+
+| 項目 | 単位 | 意味 / 調整 |
+|---|---|---|
+| `inflation_radius` | m | 坂を伸ばす距離。通路幅に合わせる。`< 通路幅/2 − robot_radius` |
+| `cost_scaling_factor` | — | 坂の急さ。大=壁ギリ可、小=中央寄り |
+
+## C-6 planner_server（グローバルプランナー・06/10章）
+
+| 項目 | 単位 | 意味 / 調整 |
+|---|---|---|
+| `plugin` | — | `NavfnPlanner`(最短・角を舐める) / `SmacPlanner2D`(コスト考慮・中央寄り) |
+| `tolerance` | m | ゴールが障害物内のとき手前で妥協する距離 |
+| `use_astar`(NavFn) | — | True=A*(速い) / False=ダイクストラ |
+| `allow_unknown` | — | 未知領域を通る経路を許すか |
+| `cost_travel_multiplier`(Smac2D) | — | 中央寄せ強度。2.0既定、上げると中央へ(2〜4) |
+
+## C-7 behavior_server（リカバリ・06章）
+
+| 項目 | 単位 | 意味 / 調整 |
+|---|---|---|
+| `simulate_ahead_time` | s | 何秒先まで衝突チェック。狭所で誤判定するなら下げる |
+| `max_rotational_vel` | rad/s | spin(その場回転)の速度 |
+| `min_rotational_vel` | rad/s | 小さすぎると摩擦で回れない |
+| `rotational_acc_lim` | rad/s² | 回転加速度 |
+
+## C-8 velocity_smoother（出力整形・A-7）
+
+| 項目 | 単位 | 意味 / 調整 |
+|---|---|---|
+| `max_velocity` | [m/s,m/s,rad/s] | `[x,y,theta]`。DWB と揃える |
+| `min_velocity` | 同上 | 後退・逆回転上限(負) |
+| `max_accel`/`max_decel` | [m/s²,…] | DWB の acc/decel と揃える |
+| `feedback` | — | `OPEN_LOOP`(指令基準) / `CLOSED_LOOP`(odom実速度基準) |
+| `deadband_velocity` | [x,y,theta] | これ未満を0に。低速でモーターが鳴るなら少し入れる |
+
+## C-9 bt_navigator / map_server（司令塔・地図）
+
+| 項目 | 単位 | 意味 / 調整 |
+|---|---|---|
+| `bt_navigator.global_frame` | — | `map` |
+| `bt_navigator.robot_base_frame` | — | `base_link` |
+| `bt_navigator.odom_topic` | — | `/odom` |
+| `bt_navigator.plugin_lib_names` | — | Humble では必須。消すと BT 読込で落ちる。触らない |
+| `map_server.yaml_filename` | — | 地図 yaml のパス。通常 launch の `map:=` で上書き |
+
