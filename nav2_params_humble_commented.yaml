@@ -1,0 +1,493 @@
+# =============================================================================
+#  Nav2 (ROS 2 Humble) nav2_params.yaml  日本語コメント付き版
+#  元ファイル: ros-navigation/navigation2 (humble ブランチ)
+#              nav2_bringup/params/nav2_params.yaml
+#  値はデフォルト（TurtleBot3 想定）のまま。コメントだけ追加しています。
+#
+#  【記号の見方】
+#    ★ = 自分のロボットに合わせて最初に必ず見る項目
+#    ☆ = 挙動がおかしいときに次に触る項目
+#    無印 = 基本デフォルトのままでOK
+#
+#  【全体の構造】
+#    <ノード名>:
+#      ros__parameters:
+#        <パラメータ>: <値>
+#    ※ costmap だけは「local_costmap: local_costmap:」のように2段になる
+#      （名前空間 local_costmap の中にノード local_costmap があるため）
+#
+#  【共通の注意】
+#    ★ use_sim_time : シミュレーション(Gazebo)なら True、実機なら False。
+#       nav2_bringup の launch から use_sim_time 引数を渡すと全ノード分が
+#       上書きされるが、自作 launch で yaml を直接読む場合は全部書き換えること。
+#    ★ フレーム名 : デフォルトは base_link / base_footprint / odom / map が
+#       混在している（TB3 は両方持っているため）。自分のロボットの TF に
+#       実在する名前にそろえる。`ros2 run tf2_tools view_frames` で確認できる。
+# =============================================================================
+
+
+# -----------------------------------------------------------------------------
+# AMCL : 地図上での自己位置推定（パーティクルフィルタ）
+#   出力: map -> odom の TF
+#   SLAM 中（slam_toolbox 使用時）は AMCL は使わない。
+# -----------------------------------------------------------------------------
+amcl:
+  ros__parameters:
+    use_sim_time: True
+    # --- オドメトリの誤差モデル（大きいほど「オドメトリを信用しない」）---
+    # ☆ 車輪が滑りやすい/オドメトリが雑なロボットは上げる。上げすぎると推定がブレる。
+    alpha1: 0.2   # 回転 → 回転の誤差
+    alpha2: 0.2   # 並進 → 回転の誤差
+    alpha3: 0.2   # 並進 → 並進の誤差
+    alpha4: 0.2   # 回転 → 並進の誤差
+    alpha5: 0.2   # 並進関連の誤差（全方向移動モデルのときだけ使う）
+    base_frame_id: "base_footprint"   # ★ ロボット本体のフレーム。TF に実在する名前に
+    # --- ビームスキップ（地図と合わないビームを無視する機能。通常 off）---
+    beam_skip_distance: 0.5
+    beam_skip_error_threshold: 0.9
+    beam_skip_threshold: 0.3
+    do_beamskip: false
+    global_frame_id: "map"            # ★ 地図フレーム
+    lambda_short: 0.1                   # z_short（想定より近くに当たる）の減衰係数
+    laser_likelihood_max_dist: 2.0      # 尤度場モデルで障害物を膨らませる最大距離 [m]
+    laser_max_range: 100.0            # ☆ 使うレーザー最大距離 [m]。-1.0 でセンサの値を使う
+    laser_min_range: -1.0             # ☆ 使うレーザー最小距離 [m]。-1.0 でセンサの値を使う
+    laser_model_type: "likelihood_field"  # センサモデル。通常これでOK（他: beam, likelihood_field_prob）
+    max_beams: 60                     # ☆ 1スキャンのうち計算に使うビーム数。増やすと精度↑・負荷↑
+    max_particles: 2000               # ☆ パーティクル数の上限。ラズパイ等で重いなら減らす
+    min_particles: 500                # ☆ パーティクル数の下限
+    odom_frame_id: "odom"             # ★ オドメトリのフレーム
+    pf_err: 0.05                        # KLDサンプリングの許容誤差（パーティクル数の自動調整用）
+    pf_z: 0.99                          # 同上の信頼度
+    # --- 誘拐ロボット問題用のランダムパーティクル注入。0.0 で無効 ---
+    recovery_alpha_fast: 0.0            # 有効にするなら例: 0.1
+    recovery_alpha_slow: 0.0            # 有効にするなら例: 0.001
+    resample_interval: 1                # 何回の更新ごとにリサンプリングするか
+    robot_model_type: "nav2_amcl::DifferentialMotionModel"  # ★
+                                        # 差動二輪: DifferentialMotionModel
+                                        # メカナム/オムニ: nav2_amcl::OmniMotionModel
+                                        # ※ Humble は "differential" 表記（古い書き方）は不可
+    save_pose_rate: 0.5                 # 推定位置を保存する頻度 [Hz]（次回起動時の初期位置用）
+    sigma_hit: 0.2                      # 計測ノイズの標準偏差 [m]
+    tf_broadcast: true                  # map -> odom の TF を出すか。基本 true
+    transform_tolerance: 1.0            # TF の許容遅れ [s]
+    # ☆ 何m / 何rad 動いたらフィルタを更新するか。小さいほど頻繁に更新（負荷↑）
+    update_min_a: 0.2                   # 回転 [rad]
+    update_min_d: 0.25                  # 並進 [m]
+    # --- センサモデルの混合比（足して1程度。基本触らない）---
+    z_hit: 0.5                          # 正しく当たった
+    z_max: 0.05                         # 最大距離（何にも当たらない）
+    z_rand: 0.5                         # ランダムノイズ
+    z_short: 0.05                       # 想定より手前に当たった（人など）
+    scan_topic: scan                  # ★ LiDAR のトピック名
+    # ヒント: 起動時に毎回 RViz で 2D Pose Estimate するのが面倒なら、
+    #   set_initial_pose: true と initial_pose: {x: 0.0, y: 0.0, z: 0.0, yaw: 0.0}
+    #   を追加すると初期位置を自動で入れられる。
+
+
+# -----------------------------------------------------------------------------
+# BT Navigator : 「ゴールへ行け」を Behavior Tree で実行する司令塔
+#   経路計画 → 追従 → 失敗したらリカバリ、の流れは BT の XML で決まる。
+# -----------------------------------------------------------------------------
+bt_navigator:
+  ros__parameters:
+    use_sim_time: True
+    global_frame: map  # ★
+    robot_base_frame: base_link  # ★
+    odom_topic: /odom  # ★
+    bt_loop_duration: 10                # BT を1周回す周期 [ms]
+    default_server_timeout: 20          # 各アクションサーバーの応答待ち [ms]
+    wait_for_service_timeout: 1000      # サービスの起動待ち [ms]
+    # 使う BT の XML はデフォルトだと以下（ここに書けば差し替え可能）:
+    #   default_nav_to_pose_bt_xml:            navigate_to_pose_w_replanning_and_recovery.xml
+    #   default_nav_through_poses_bt_xml:      navigate_through_poses_w_replanning_and_recovery.xml
+    # 'default_nav_through_poses_bt_xml' and 'default_nav_to_pose_bt_xml' are use defaults:
+    # nav2_bt_navigator/navigate_to_pose_w_replanning_and_recovery.xml
+    # nav2_bt_navigator/navigate_through_poses_w_replanning_and_recovery.xml
+    # They can be set here or via a RewrittenYaml remap from a parent launch file to Nav2.
+    #
+    # BT で使うノード（プラグイン）の一覧。
+    # ★ Humble では必須。消すと BT の読み込みで落ちる。触らずそのままでOK。
+    #   （Jazzy 以降は不要になったので、新しい記事の yaml には無いことがある）
+    plugin_lib_names:
+      - nav2_compute_path_to_pose_action_bt_node
+      - nav2_compute_path_through_poses_action_bt_node
+      - nav2_smooth_path_action_bt_node
+      - nav2_follow_path_action_bt_node
+      - nav2_spin_action_bt_node
+      - nav2_wait_action_bt_node
+      - nav2_assisted_teleop_action_bt_node
+      - nav2_back_up_action_bt_node
+      - nav2_drive_on_heading_bt_node
+      - nav2_clear_costmap_service_bt_node
+      - nav2_is_stuck_condition_bt_node
+      - nav2_goal_reached_condition_bt_node
+      - nav2_goal_updated_condition_bt_node
+      - nav2_globally_updated_goal_condition_bt_node
+      - nav2_is_path_valid_condition_bt_node
+      - nav2_initial_pose_received_condition_bt_node
+      - nav2_reinitialize_global_localization_service_bt_node
+      - nav2_rate_controller_bt_node
+      - nav2_distance_controller_bt_node
+      - nav2_speed_controller_bt_node
+      - nav2_truncate_path_action_bt_node
+      - nav2_truncate_path_local_action_bt_node
+      - nav2_goal_updater_node_bt_node
+      - nav2_recovery_node_bt_node
+      - nav2_pipeline_sequence_bt_node
+      - nav2_round_robin_node_bt_node
+      - nav2_transform_available_condition_bt_node
+      - nav2_time_expired_condition_bt_node
+      - nav2_path_expiring_timer_condition
+      - nav2_distance_traveled_condition_bt_node
+      - nav2_single_trigger_bt_node
+      - nav2_goal_updated_controller_bt_node
+      - nav2_is_battery_low_condition_bt_node
+      - nav2_navigate_through_poses_action_bt_node
+      - nav2_navigate_to_pose_action_bt_node
+      - nav2_remove_passed_goals_action_bt_node
+      - nav2_planner_selector_bt_node
+      - nav2_controller_selector_bt_node
+      - nav2_goal_checker_selector_bt_node
+      - nav2_controller_cancel_bt_node
+      - nav2_path_longer_on_approach_bt_node
+      - nav2_wait_cancel_bt_node
+      - nav2_spin_cancel_bt_node
+      - nav2_back_up_cancel_bt_node
+      - nav2_assisted_teleop_cancel_bt_node
+      - nav2_drive_on_heading_cancel_bt_node
+      - nav2_is_battery_charging_condition_bt_node
+
+# bt_navigator が内部で作る補助ノード。use_sim_time だけ合わせればOK
+bt_navigator_navigate_through_poses_rclcpp_node:
+  ros__parameters:
+    use_sim_time: True
+
+bt_navigator_navigate_to_pose_rclcpp_node:
+  ros__parameters:
+    use_sim_time: True
+
+
+# -----------------------------------------------------------------------------
+# Controller Server : 経路に沿って実際に cmd_vel を出す（ローカルプランナー）
+#   Humble のデフォルトは DWB。MPPI 等に差し替えることもできる。
+# -----------------------------------------------------------------------------
+controller_server:
+  ros__parameters:
+    use_sim_time: True
+    controller_frequency: 20.0        # ☆ 制御周期 [Hz]。ラズパイで重いなら 10 程度に下げる
+    # オドメトリの速度がこれ未満なら「0」とみなす閾値
+    min_x_velocity_threshold: 0.001
+    min_y_velocity_threshold: 0.5       # 差動二輪は横移動しないので大きめ＝実質無視
+    min_theta_velocity_threshold: 0.001
+    failure_tolerance: 0.3              # コントローラが失敗し続けても許す時間 [s]（-1で無限、0で即失敗）
+    progress_checker_plugin: "progress_checker"
+    goal_checker_plugins: ["general_goal_checker"] # "precise_goal_checker"
+    controller_plugins: ["FollowPath"]  # 名前は任意。下の FollowPath: の設定と対応
+
+    # --- 進捗チェック: 「◯秒以内に◯m動けなかったら失敗」---
+    progress_checker:
+      plugin: "nav2_controller::SimpleProgressChecker"
+      required_movement_radius: 0.5   # ☆ この距離 [m] 動けば進捗ありとみなす
+      movement_time_allowance: 10.0   # ☆ この時間 [s] 内に上の距離を動けなければ失敗→リカバリへ
+                                        #   遅いロボットは上を小さく or 下を大きく
+    # --- ゴール判定 ---
+    #precise_goal_checker:
+    #  plugin: "nav2_controller::SimpleGoalChecker"
+    #  xy_goal_tolerance: 0.25
+    #  yaw_goal_tolerance: 0.25
+    #  stateful: True
+    general_goal_checker:
+      stateful: True                    # 一度位置が許容内に入ったら、以降は向きだけ判定する
+      plugin: "nav2_controller::SimpleGoalChecker"
+      xy_goal_tolerance: 0.25         # ★ ゴール位置の許容誤差 [m]
+      yaw_goal_tolerance: 0.25        # ★ ゴール向きの許容誤差 [rad]（0.25rad ≒ 14度）
+                                        #   ゴール付近でぐるぐるするなら緩める
+
+    # --- DWB の設定（速度候補をたくさん作ってシミュレーションし、点数で選ぶ方式）---
+    FollowPath:
+      plugin: "dwb_core::DWBLocalPlanner"
+      debug_trajectory_details: True    # 候補軌道を publish（RViz で見られる。重いなら False）
+      # ★ 速度の上下限（各軸）。velocity_smoother の値とそろえること
+      min_vel_x: 0.0                    # 後退させたいなら負の値に
+      min_vel_y: 0.0                    # 差動二輪は y=0 のまま
+      max_vel_x: 0.26                 # ★ 前進最高速 [m/s]
+      max_vel_y: 0.0
+      max_vel_theta: 1.0              # ★ 最大角速度 [rad/s]
+      # 合成速度の上下限
+      min_speed_xy: 0.0
+      max_speed_xy: 0.26              # ★ 普通は max_vel_x と同じにする
+      min_speed_theta: 0.0
+      # Add high threshold velocity for turtlebot 3 issue.
+      # https://github.com/ROBOTIS-GIT/turtlebot3_simulations/issues/75
+      # ★ 加速度・減速度の上限。実機で出せる値にする（TB3 の都合で大きめになっている）
+      acc_lim_x: 2.5                    # [m/s^2]
+      acc_lim_y: 0.0
+      acc_lim_theta: 3.2                # [rad/s^2]
+      decel_lim_x: -2.5                 # 減速は負の値で書く
+      decel_lim_y: 0.0
+      decel_lim_theta: -3.2
+      # 速度候補のサンプル数。増やすと滑らか・負荷↑
+      vx_samples: 20
+      vy_samples: 5                     # 差動二輪では実質無関係
+      vtheta_samples: 20
+      sim_time: 1.7                   # ☆ 各候補を何秒先までシミュレーションするか [s]
+                                        #   長い=先読みするが狭い所が苦手 / 短い=小回りが利くが近視眼的
+      linear_granularity: 0.05          # 軌道上で衝突判定する間隔 [m]
+      angular_granularity: 0.025        # 同 [rad]
+      transform_tolerance: 0.2          # TF の許容遅れ [s]
+      xy_goal_tolerance: 0.25           # DWB 内部（critic）で使う許容誤差。goal_checker と合わせる
+      trans_stopped_velocity: 0.25      # これ未満の速度を「止まっている」とみなす（RotateToGoal 用）
+      short_circuit_trajectory_evaluation: True  # 明らかにダメな候補の評価を途中で打ち切る（高速化）
+      stateful: True
+      # --- critics（評価関数）。軌道の「点数」を決める ---
+      #   RotateToGoal : ゴール付近で向きを合わせる
+      #   Oscillation  : 行ったり来たりを防ぐ
+      #   BaseObstacle : 障害物（costmap のコスト）を避ける
+      #   GoalAlign    : ゴール方向を向く
+      #   PathAlign    : 経路の向きに沿う
+      #   PathDist     : 経路から離れない
+      #   GoalDist     : ゴールに近づく
+      critics: ["RotateToGoal", "Oscillation", "BaseObstacle", "GoalAlign", "PathAlign", "PathDist", "GoalDist"]
+      # ☆ 各 critic の重み。大きいほどその評価を重視する
+      BaseObstacle.scale: 0.02          # 上げると障害物から距離をとる（上げすぎると動かなくなる）
+      PathAlign.scale: 32.0
+      PathAlign.forward_point_distance: 0.1  # ロボット前方のこの距離の点で向きを評価 [m]
+      GoalAlign.scale: 24.0
+      GoalAlign.forward_point_distance: 0.1
+      PathDist.scale: 32.0              # 上げると経路にピッタリ沿う
+      GoalDist.scale: 24.0              # 上げるとゴールへ直行しがちになる
+      RotateToGoal.scale: 32.0
+      RotateToGoal.slowing_factor: 5.0  # ゴール付近での減速の強さ
+      RotateToGoal.lookahead_time: -1.0 # -1 で無効
+
+
+# -----------------------------------------------------------------------------
+# Local Costmap : ロボット周辺の「動く障害物入り」コストマップ
+#   controller_server（DWB）が使う。ロボットと一緒に動く窓。
+# -----------------------------------------------------------------------------
+local_costmap:
+  local_costmap:
+    ros__parameters:
+      update_frequency: 5.0             # コストマップ更新 [Hz]
+      publish_frequency: 2.0            # RViz 等への配信 [Hz]
+      global_frame: odom              # ★ ローカルは odom 基準（map だと AMCL の補正でガタつく）
+      robot_base_frame: base_link  # ★
+      use_sim_time: True
+      rolling_window: true              # ロボット中心で窓を動かす
+      width: 3                        # ☆ 窓の幅 [m]。速いロボットは広げる
+      height: 3                       # ☆ 窓の高さ [m]
+      resolution: 0.05                  # 1セルの大きさ [m]
+      robot_radius: 0.22              # ★ ロボット半径 [m]（円形とみなす場合）
+                                        #   四角いロボットなら robot_radius を消して
+                                        #   footprint: "[[0.15, 0.12], [0.15, -0.12], [-0.15, -0.12], [-0.15, 0.12]]"
+                                        #   のように頂点を書く（base_link 原点からの座標）
+                                        #   ※ global_costmap 側も同じ値にすること！
+      # 使うレイヤー。上から順に重ねる。inflation_layer は必ず最後
+      plugins: ["voxel_layer", "inflation_layer"]
+      inflation_layer:
+        plugin: "nav2_costmap_2d::InflationLayer"
+        # ★ インフレーション = 障害物の周りにコストの「坂」を作る
+        cost_scaling_factor: 3.0        # 大きい=コストが急に下がる=壁ギリギリを通る
+                                        # 小さい=なだらか=壁から離れて通る
+        inflation_radius: 0.55          # コストを広げる半径 [m]。ロボット半径より大きくする
+                                        #   狭い通路を通れないなら下げる / 壁にこするなら上げる
+      # 3D ボクセルで障害物を管理するレイヤー（深度カメラ等の3Dセンサ向け）
+      # 2D LiDAR だけなら global 側と同じ ObstacleLayer でも十分
+      voxel_layer:
+        plugin: "nav2_costmap_2d::VoxelLayer"
+        enabled: True
+        publish_voxel_map: True         # ボクセルを publish（デバッグ用。重いなら False）
+        origin_z: 0.0                   # ボクセルの最下段の高さ [m]
+        z_resolution: 0.05              # ボクセル1段の高さ [m]
+        z_voxels: 16                    # 段数（最大16）。z_resolution × z_voxels が扱える高さ
+        max_obstacle_height: 2.0        # これより高い障害物は無視 [m]
+        mark_threshold: 0               # 縦に何個ボクセルが埋まったら障害物とするか
+        observation_sources: scan     # ★ 使うセンサ名（スペース区切りで複数可: "scan camera"）
+        scan:                           # ↑ で書いた名前と一致させる
+          topic: /scan  # ★
+          max_obstacle_height: 2.0
+          clearing: True                # 何もない所を消す（レイトレース）
+          marking: True                 # 当たった所を障害物にする
+          data_type: "LaserScan"      # ★ LaserScan か PointCloud2
+          raytrace_max_range: 3.0     # ☆ この距離まで「空いている」と消す [m]
+          raytrace_min_range: 0.0
+          obstacle_max_range: 2.5     # ☆ この距離までの点を障害物として登録 [m]
+                                        #   raytrace は obstacle より少し大きくするのが定石
+          obstacle_min_range: 0.0
+      # ※ static_layer は定義だけあって plugins に入っていないので「使われていない」
+      #   ローカルにも地図の壁を入れたいなら plugins に "static_layer" を追加
+      static_layer:
+        plugin: "nav2_costmap_2d::StaticLayer"
+        map_subscribe_transient_local: True
+      always_send_full_costmap: True    # 毎回フルで送る（差分にすると軽いがデバッグしにくい）
+
+
+# -----------------------------------------------------------------------------
+# Global Costmap : 地図全体のコストマップ
+#   planner_server（経路計画）が使う。
+# -----------------------------------------------------------------------------
+global_costmap:
+  global_costmap:
+    ros__parameters:
+      update_frequency: 1.0             # 全体なので低頻度でOK
+      publish_frequency: 1.0
+      global_frame: map  # ★
+      robot_base_frame: base_link  # ★
+      use_sim_time: True
+      robot_radius: 0.22              # ★ local_costmap と同じ値に！（footprint の場合も同様）
+      resolution: 0.05                  # 地図の解像度と合わせるのが無難
+      track_unknown_space: true         # 地図の未知領域を「未知」として扱う
+      # static_layer（地図）→ obstacle_layer（センサ）→ inflation_layer の順
+      plugins: ["static_layer", "obstacle_layer", "inflation_layer"]
+      # 2D の障害物レイヤー（LiDAR ならこれで十分）
+      obstacle_layer:
+        plugin: "nav2_costmap_2d::ObstacleLayer"
+        enabled: True
+        observation_sources: scan  # ★
+        scan:
+          topic: /scan  # ★
+          max_obstacle_height: 2.0
+          clearing: True
+          marking: True
+          data_type: "LaserScan"  # ★
+          raytrace_max_range: 3.0
+          raytrace_min_range: 0.0
+          obstacle_max_range: 2.5
+          obstacle_min_range: 0.0
+      # 地図（map_server の /map）を読み込むレイヤー
+      static_layer:
+        plugin: "nav2_costmap_2d::StaticLayer"
+        map_subscribe_transient_local: True  # 地図を後から受け取れる QoS。基本 True
+      inflation_layer:
+        plugin: "nav2_costmap_2d::InflationLayer"
+        cost_scaling_factor: 3.0      # ★ local と同じ考え方。経路の「壁からの離れ具合」に効く
+        inflation_radius: 0.55  # ★
+      always_send_full_costmap: True
+
+
+# -----------------------------------------------------------------------------
+# Map Server / Map Saver : 地図の読み込み・保存
+# -----------------------------------------------------------------------------
+map_server:
+  ros__parameters:
+    use_sim_time: True
+    # Overridden in launch by the "map" launch configuration or provided default value.
+    # To use in yaml, remove the default "map" value in the tb3_simulation_launch.py file & provide full path to map below.
+    # ★ 地図の yaml のパス。通常は launch の map:=/path/to/map.yaml で上書きされる
+    yaml_filename: ""
+
+map_saver:
+  ros__parameters:
+    use_sim_time: True
+    save_map_timeout: 5.0               # 地図保存の待ち時間 [s]
+    free_thresh_default: 0.25           # これ未満の占有確率を「空き」として保存
+    occupied_thresh_default: 0.65       # これ以上を「障害物」として保存
+    map_subscribe_transient_local: True
+
+
+# -----------------------------------------------------------------------------
+# Planner Server : 地図全体でスタート→ゴールの経路を計画（グローバルプランナー）
+# -----------------------------------------------------------------------------
+planner_server:
+  ros__parameters:
+    expected_planner_frequency: 20.0    # 想定する計画頻度 [Hz]（下回ると警告が出るだけ）
+    use_sim_time: True
+    planner_plugins: ["GridBased"]      # 名前は任意。下の GridBased: と対応
+    GridBased:
+      plugin: "nav2_navfn_planner/NavfnPlanner"  # ダイクストラ/A*。差動二輪ならこれで十分
+                                                 # 車のような機体なら SmacPlanner 系を検討
+      tolerance: 0.5                  # ☆ ゴールが障害物の中のとき、どれだけ手前で妥協するか [m]
+      use_astar: false                  # true で A*（速い）、false でダイクストラ
+      allow_unknown: true             # ☆ 未知領域を通る経路を許すか。地図が不完全なら true
+
+
+# -----------------------------------------------------------------------------
+# Smoother Server : 経路をなめらかにする
+#   BT の XML に SmoothPath ノードがあるときだけ使われる。
+#   Humble のデフォルト BT には入っていないので、通常は動いていない。
+# -----------------------------------------------------------------------------
+smoother_server:
+  ros__parameters:
+    use_sim_time: True
+    smoother_plugins: ["simple_smoother"]
+    simple_smoother:
+      plugin: "nav2_smoother::SimpleSmoother"
+      tolerance: 1.0e-10                # 収束判定
+      max_its: 1000                     # 最大反復回数
+      do_refinement: True               # 2回目の仕上げを行う
+
+
+# -----------------------------------------------------------------------------
+# Behavior Server : 詰まったときのリカバリ動作（その場回転・後退・待機など）
+# -----------------------------------------------------------------------------
+behavior_server:
+  ros__parameters:
+    costmap_topic: local_costmap/costmap_raw         # 衝突チェックに使うコストマップ
+    footprint_topic: local_costmap/published_footprint
+    cycle_frequency: 10.0               # 動作の実行周期 [Hz]
+    behavior_plugins: ["spin", "backup", "drive_on_heading", "assisted_teleop", "wait"]
+    spin:                               # その場回転
+      plugin: "nav2_behaviors/Spin"
+    backup:                             # 後退
+      plugin: "nav2_behaviors/BackUp"
+    drive_on_heading:                   # 指定方向へ直進
+      plugin: "nav2_behaviors/DriveOnHeading"
+    wait:                               # 待機
+      plugin: "nav2_behaviors/Wait"
+    assisted_teleop:                    # 衝突回避つき手動操縦
+      plugin: "nav2_behaviors/AssistedTeleop"
+    global_frame: odom  # ★
+    robot_base_frame: base_link  # ★
+    transform_tolerance: 0.1
+    use_sim_time: true
+    simulate_ahead_time: 2.0            # 何秒先まで衝突チェックするか [s]
+    # ☆ spin（その場回転）の速度。実機の性能に合わせる
+    max_rotational_vel: 1.0             # [rad/s]
+    min_rotational_vel: 0.4             # [rad/s]。小さすぎると摩擦で回れないことがある
+    rotational_acc_lim: 3.2             # [rad/s^2]
+
+
+# robot_state_publisher（URDF→TF）。ここでは use_sim_time だけ
+robot_state_publisher:
+  ros__parameters:
+    use_sim_time: True
+
+
+# -----------------------------------------------------------------------------
+# Waypoint Follower : 複数の経由点を順番に回る
+# -----------------------------------------------------------------------------
+waypoint_follower:
+  ros__parameters:
+    use_sim_time: True
+    loop_rate: 20                       # 状態チェック周期 [Hz]
+    stop_on_failure: false              # 1点失敗したら全体を止めるか（false=次の点へ進む）
+    waypoint_task_executor_plugin: "wait_at_waypoint"  # 各経由点で実行するタスク
+    wait_at_waypoint:
+      plugin: "nav2_waypoint_follower::WaitAtWaypoint"
+      enabled: True
+      waypoint_pause_duration: 200      # 各経由点で止まる時間 [ms]
+
+
+# -----------------------------------------------------------------------------
+# Velocity Smoother : controller の出力 cmd_vel を加減速制限してなめらかにする
+#   ★ 速度・加速度の上限は controller_server（DWB）と必ずそろえる。
+#     片方だけ変えると、もう片方の値で頭打ちになる。
+#   配列は [x, y, theta] の順。
+# -----------------------------------------------------------------------------
+velocity_smoother:
+  ros__parameters:
+    use_sim_time: True
+    smoothing_frequency: 20.0           # 出力周期 [Hz]
+    scale_velocities: False             # true: 1軸が制限にかかったら他の軸も比例して縮める（軌道の形を保つ）
+    feedback: "OPEN_LOOP"               # OPEN_LOOP: 前回の指令値を基準に制限
+                                        # CLOSED_LOOP: odom の実速度を基準に制限（オドメトリが正確なら）
+    max_velocity: [0.26, 0.0, 1.0]    # ★ DWB の max_vel_x / max_vel_theta と合わせる
+    min_velocity: [-0.26, 0.0, -1.0]  # ★ 後退・逆回転の上限（負の値）
+    max_accel: [2.5, 0.0, 3.2]        # ★ DWB の acc_lim と合わせる
+    max_decel: [-2.5, 0.0, -3.2]      # ★ DWB の decel_lim と合わせる（負の値）
+    odom_topic: "odom"                  # CLOSED_LOOP のときに使う
+    odom_duration: 0.1                  # CLOSED_LOOP で odom を平均する時間 [s]
+    deadband_velocity: [0.0, 0.0, 0.0]  # ☆ これ未満の速度は0にする。モーターが低速で
+                                          #   動かない/ジジジと鳴るなら少し入れる
+    velocity_timeout: 1.0               # この時間 [s] 指令が来なければ停止させる
